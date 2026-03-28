@@ -1,0 +1,45 @@
+# Audio files
+*.m4a
+*.wav
+*.mp3
+*.aac
+*.flac
+
+# Whisper model files
+*.bin
+
+# Transcripts and recordings output
+transcripts/
+recordings/
+
+# Environment
+.env
+.env.local
+
+# Xcode
+*.xcuserstate
+*.xcworkspacedata
+xcuserdata/
+DerivedData/
+build/
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Swift Package Manager
+.build/
+Packages/
+Package.resolved
+*.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
