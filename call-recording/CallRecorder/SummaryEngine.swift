@@ -50,8 +50,13 @@ class SummaryEngine {
         ]
         SecItemDelete(deleteQuery as CFDictionary)
 
-        // Add the new key
-        guard let data = key.data(using: .utf8) else {
+        // Validate key format before storing
+        let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty, trimmedKey.hasPrefix("sk-ant-") else {
+            throw SummaryError.invalidAPIKey
+        }
+
+        guard let data = trimmedKey.data(using: .utf8) else {
             throw SummaryError.invalidAPIKey
         }
 
@@ -60,7 +65,7 @@ class SummaryEngine {
             kSecAttrService as String: Self.keychainService,
             kSecAttrAccount as String: Self.keychainAccount,
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
 
         let status = SecItemAdd(addQuery as CFDictionary, nil)
@@ -134,6 +139,7 @@ class SummaryEngine {
         ]
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.timeoutInterval = 60
 
         let (data, response) = try await URLSession.shared.data(for: request)
 

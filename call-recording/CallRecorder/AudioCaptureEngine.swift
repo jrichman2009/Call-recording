@@ -12,16 +12,18 @@ class AudioCaptureEngine: NSObject {
     private var stream: SCStream?
     private var audioEngine: AVAudioEngine?
     private var audioFile: AVAudioFile?
-    private var systemAudioBuffer: AVAudioPCMBuffer?
 
     /// The URL of the output .m4a file being written.
     private(set) var outputFileURL: URL?
 
     private let sampleRate: Double = 48000.0
     private let channelCount: AVAudioChannelCount = 2
-    private var silenceStartTime: Date?
     private let silenceThreshold: Float = 0.001
     var onSilenceDetected: (() -> Void)?
+
+    /// Serial queue protecting all audioFile writes and silenceStartTime access.
+    private let writeQueue = DispatchQueue(label: "com.callrecorder.audiowrite")
+    private var silenceStartTime: Date?
 
     // MARK: - Public API
 
@@ -158,30 +160,33 @@ class AudioCaptureEngine: NSObject {
 
     /// Writes a system audio buffer to the output file.
     private func writeSystemAudioBuffer(_ sampleBuffer: CMSampleBuffer) {
-        guard let audioFile = audioFile else { return }
+        guard audioFile != nil else { return }
 
         guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
 
         let length = CMBlockBufferGetDataLength(blockBuffer)
+        guard length > 0 else { return }
         let sampleCount = length / MemoryLayout<Float>.size
+        let framesPerChannel = sampleCount / Int(channelCount)
+        guard framesPerChannel > 0 else { return }
 
-        guard let format = audioFile.processingFormat as AVAudioFormat?,
-              let pcmBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sampleCount / Int(channelCount))) else { return }
+        guard let format = audioFile?.processingFormat,
+              let pcmBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(framesPerChannel)) else { return }
 
         pcmBuffer.frameLength = pcmBuffer.frameCapacity
 
         var dataPointer: UnsafeMutablePointer<Int8>?
-        CMBlockBufferGetDataPointer(blockBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: nil, dataPointerOut: &dataPointer)
+        let status = CMBlockBufferGetDataPointer(blockBuffer, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: nil, dataPointerOut: &dataPointer)
+        guard status == kCMBlockBufferNoErr else { return }
 
         if let dataPointer = dataPointer, let channelData = pcmBuffer.floatChannelData {
-            let floatPointer = UnsafeRawPointer(dataPointer).bindMemory(to: Float.self, capacity: sampleCount)
+            let floatPointer = UnsafeRawPointer(dataPointer).assumingMemoryBound(to: Float.self)
+            let frameCount = Int(pcmBuffer.frameLength)
             for channel in 0..<Int(channelCount) {
-                let frameCount = Int(pcmBuffer.frameLength)
                 for frame in 0..<frameCount {
                     let index = frame * Int(channelCount) + channel
-                    if index < sampleCount {
-                        channelData[channel][frame] = floatPointer[index]
-                    }
+                    guard index < sampleCount else { break }
+                    channelData[channel][frame] = floatPointer[index]
                 }
             }
         }
@@ -190,19 +195,22 @@ class AudioCaptureEngine: NSObject {
         writeBuffer(pcmBuffer)
     }
 
-    /// Writes a PCM buffer to the audio file in a thread-safe manner.
+    /// Writes a PCM buffer to the audio file, synchronized via serial queue.
     private func writeBuffer(_ buffer: AVAudioPCMBuffer) {
-        guard let audioFile = audioFile else { return }
-        do {
-            try audioFile.write(from: buffer)
-        } catch {
-            print("Error writing audio buffer: \(error)")
+        writeQueue.sync {
+            guard let audioFile = audioFile else { return }
+            do {
+                try audioFile.write(from: buffer)
+            } catch {
+                print("Error writing audio buffer: \(error)")
+            }
         }
     }
 
     // MARK: - Silence Detection
 
     /// Detects silence in an audio buffer and tracks cumulative silence duration.
+    /// Access to silenceStartTime is synchronized via writeQueue.
     private func detectSilence(buffer: AVAudioPCMBuffer) {
         guard let channelData = buffer.floatChannelData else { return }
 
@@ -216,17 +224,19 @@ class AudioCaptureEngine: NSObject {
             }
         }
 
-        if maxAmplitude < silenceThreshold {
-            if silenceStartTime == nil {
-                silenceStartTime = Date()
-            } else if let start = silenceStartTime,
-                      Date().timeIntervalSince(start) >= 300 {
-                DispatchQueue.main.async { [weak self] in
-                    self?.onSilenceDetected?()
+        writeQueue.sync {
+            if maxAmplitude < silenceThreshold {
+                if silenceStartTime == nil {
+                    silenceStartTime = Date()
+                } else if let start = silenceStartTime,
+                          Date().timeIntervalSince(start) >= 300 {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onSilenceDetected?()
+                    }
                 }
+            } else {
+                silenceStartTime = nil
             }
-        } else {
-            silenceStartTime = nil
         }
     }
 

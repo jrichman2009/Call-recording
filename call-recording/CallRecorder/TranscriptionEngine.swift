@@ -48,10 +48,7 @@ class TranscriptionEngine {
         }
 
         let destinationURL = modelPath
-        if FileManager.default.fileExists(atPath: destinationURL.path) {
-            try FileManager.default.removeItem(at: destinationURL)
-        }
-        try FileManager.default.moveItem(at: tempURL, to: destinationURL)
+        _ = try FileManager.default.replaceItemAt(destinationURL, withItemAt: tempURL)
     }
 
     /// Transcribes an audio file using whisper.cpp and saves the result as a .txt file.
@@ -89,13 +86,6 @@ class TranscriptionEngine {
         let wavURL = audioFileURL.deletingPathExtension().appendingPathExtension("wav")
 
         return try await withCheckedThrowingContinuation { continuation in
-            let asset = AVURLAsset(url: audioFileURL)
-            guard let exportSession = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
-                continuation.resume(throwing: TranscriptionError.audioConversionFailed)
-                return
-            }
-
-            // Use afconvert via Process for wav conversion (more reliable for PCM)
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/afconvert")
             process.arguments = [
@@ -179,36 +169,19 @@ class TranscriptionEngine {
         }
     }
 
-    /// Searches common locations for the whisper.cpp binary.
+    /// Searches trusted system-managed locations for the whisper.cpp binary.
+    /// Only checks paths managed by Homebrew or the system package manager to
+    /// avoid executing untrusted binaries from user-writable directories.
     private func findWhisperBinary() -> String? {
-        let possiblePaths = [
+        let trustedPaths = [
             "/usr/local/bin/whisper",
-            "/opt/homebrew/bin/whisper",
-            FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".local/bin/whisper").path,
-            FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("whisper.cpp/main").path
+            "/opt/homebrew/bin/whisper"
         ]
 
-        for path in possiblePaths {
+        for path in trustedPaths {
             if FileManager.default.isExecutableFile(atPath: path) {
                 return path
             }
-        }
-
-        // Try which command as fallback
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/which")
-        process.arguments = ["whisper"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        try? process.run()
-        process.waitUntilExit()
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let path = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let path = path, !path.isEmpty {
-            return path
         }
 
         return nil

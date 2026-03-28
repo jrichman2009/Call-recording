@@ -89,6 +89,12 @@ enum PermissionManager {
         }
     }
 
+    /// Known permission types mapped to their System Settings URL fragment.
+    private static let permissionURLFragments: [String: String] = [
+        "Microphone": "Privacy_Microphone",
+        "Screen Recording": "Privacy_ScreenCapture"
+    ]
+
     /// Shows an alert directing the user to System Settings to enable a denied permission.
     static func showPermissionDeniedAlert(for permission: String) {
         let alert = NSAlert()
@@ -102,7 +108,8 @@ enum PermissionManager {
         alert.addButton(withTitle: "Cancel")
 
         if alert.runModal() == .alertFirstButtonReturn {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(permission.replacingOccurrences(of: " ", with: ""))") {
+            if let fragment = permissionURLFragments[permission],
+               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(fragment)") {
                 NSWorkspace.shared.open(url)
             }
         }
